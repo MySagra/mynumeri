@@ -5,15 +5,15 @@ import { EmptyStations } from "@/components/empty-stations";
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { getWorkdayBounds } from "@/utils/utils";
-import { DISPLAY_ZOOM_KEY } from "@/components/settings/DisplayZoomSettingsCard";
-import type { DisplayConfig } from "@/lib/display-config-store";
 import { useTranslation } from "react-i18next";
 import { apiFetch, handleApiError } from "@/lib/api";
+import { isDisplayApiKeyError, type DisplayApiKeyProblem } from "@/lib/api-error";
+import { DisplayApiKeyAlert, type DisplayApiKeyIssue } from "@/components/display/api-key-alert";
 import { subscribeSSE } from "@/lib/sse";
 import { resolveOrderEventType, statusForOrderEvent } from "@/lib/order-events";
 import { withMinimumDelay } from "@/lib/minimum-delay";
 import { useAnimatedOrders } from "@/hooks/use-animated-orders";
-import { applyDisplayUpdate, displayModeOf, loadDisplays, useSelectedDisplay, DISPLAY_UPDATE_EVENT, type DisplayMode } from "@/lib/displays";
+import { applyDisplayUpdate, displayModeOf, displayZoomOf, loadDisplays, useSelectedDisplay, DISPLAY_UPDATE_EVENT, type DisplayMode } from "@/lib/displays";
 import { DisplayPicker } from "@/components/display-picker";
 import { Monitor } from "lucide-react";
 import { applySagraSettings, loadSagraSettings, useSagraSettings, SETTINGS_UPDATE_EVENT } from "@/lib/sagra-settings";
@@ -321,7 +321,7 @@ function SplitDisplaySection({
 // Main page
 // ---------------------------------------------------------------------------
 
-export default function Display() {
+function DisplayScreen({ onApiKeyError }: { onApiKeyError: () => void }) {
     const { t } = useTranslation();
     const router = useRouter();
     // Monitor scelto su questo dispositivo: vista, alert, scroll e postazioni.
@@ -345,7 +345,9 @@ export default function Display() {
     useEffect(() => { stationIdsRef.current = new Set(stations.map(s => s.id)); }, [stations]);
     const [stationsLoaded, setStationsLoaded] = useState(false);
     const [refreshingStations, setRefreshingStations] = useState(false);
-    const [displayZoom, setDisplayZoom] = useState(100);
+    // Zoom e avviso sono impostazioni del monitor scelto (backend, `display-update`)
+    const displayZoom = displayZoomOf(display);
+    const announcement = display?.alert ?? "";
 
     const TITLE_MAP: Record<DisplayMode, string> = {
         ready: t("display.ordersReady"),
@@ -386,8 +388,6 @@ export default function Display() {
     const displayModeRef = useRef<DisplayMode>("ready");
     useEffect(() => { displayModeRef.current = displayMode; }, [displayMode]);
 
-    const [announcement, setAnnouncement] = useState("");
-
     // Full-screen overlay
     const fullscreenAlertEnabledRef = useRef(true);
     useEffect(() => { fullscreenAlertEnabledRef.current = fullscreenAlertEnabled; }, [fullscreenAlertEnabled]);
@@ -404,14 +404,15 @@ export default function Display() {
     // ------------------------------------------------------------------
     // Fetch initial orders
     // ------------------------------------------------------------------
-    const fetchOrders = useCallback(async () => {
+    // Fetch puro (nessun setState): l'applicazione del risultato è separata
+    const loadOrders = useCallback(async (): Promise<Map<string, ReadyOrder> | null> => {
         try {
             const settings = await loadSagraSettings();
             const { dateFrom, dateTo } = getWorkdayBounds(settings?.timezone);
             const dateParams = `&dateFrom=${encodeURIComponent(dateFrom)}&dateTo=${encodeURIComponent(dateTo)}`;
             const json = await apiFetch<{ data?: Order[]; orders?: Order[] }>(`/api/orders?limit=100${dateParams}&include=ordersStationsStates`);
             const orders: Order[] = json.data || json.orders || (Array.isArray(json) ? json : []);
-            if (!Array.isArray(orders)) return;
+            if (!Array.isArray(orders)) return null;
 
             const toRO = (o: Order): ReadyOrder => ({
                 id: o.id,
@@ -422,50 +423,28 @@ export default function Display() {
                 orderStationStates: o.orderStationStates,
             });
 
-            setOrdersMap(new Map(orders.filter(o => (o.orderStationStates ?? []).length > 0).map(o => [o.id, toRO(o)])));
+            return new Map(orders.filter(o => (o.orderStationStates ?? []).length > 0).map(o => [o.id, toRO(o)]));
         } catch (err) {
-            if (handleApiError(err, router)) return;
-            console.error("Failed to fetch orders:", err);
+            // Senza login e con API key DISPLAY mancante o non valida: avviso al posto del redirect al login
+            if (isDisplayApiKeyError(err)) onApiKeyError();
+            else if (!handleApiError(err, router)) console.error("Failed to fetch orders:", err);
+            return null;
         }
-    }, [router]);
+    }, [router, onApiKeyError]);
+
+    const fetchOrders = useCallback(async () => {
+        const orders = await loadOrders();
+        if (orders) setOrdersMap(orders);
+    }, [loadOrders]);
 
     // ------------------------------------------------------------------
-    // Fetch display config
+    // Initial orders
     // ------------------------------------------------------------------
     useEffect(() => {
-        fetch("/api/display-config")
-            .then(res => res.ok ? res.json() : null)
-            .then(cfg => {
-                if (!cfg) {
-                    fetchOrders();
-                    return;
-                }
-                if (typeof cfg.announcement === "string") setAnnouncement(cfg.announcement);
-                if (typeof cfg.displayZoom === "number" && cfg.displayZoom >= 50 && cfg.displayZoom <= 200) { setDisplayZoom(cfg.displayZoom); localStorage.setItem(DISPLAY_ZOOM_KEY, String(cfg.displayZoom)); }
-                fetchOrders();
-            })
-            .catch(() => {
-                const storedZoom = localStorage.getItem(DISPLAY_ZOOM_KEY);
-                if (storedZoom) { const z = parseInt(storedZoom, 10); if (!isNaN(z) && z >= 50 && z <= 200) setDisplayZoom(z); }
-                fetchOrders();
-            });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    // ------------------------------------------------------------------
-    // SSE — display config live updates
-    // ------------------------------------------------------------------
-    useEffect(() => {
-        const close = subscribeSSE("/api/display-config/events", {
-            onMessage: (payload) => {
-                if (!payload || typeof payload !== "object") return;
-                const cfg = payload as Partial<DisplayConfig>;
-                if (typeof cfg.displayZoom === "number" && cfg.displayZoom >= 50 && cfg.displayZoom <= 200) { setDisplayZoom(cfg.displayZoom); localStorage.setItem(DISPLAY_ZOOM_KEY, String(cfg.displayZoom)); }
-            },
-            onError: err => console.error("SSE display-config:", err),
-        });
-        return () => close();
-    }, []);
+        let active = true;
+        loadOrders().then(orders => { if (active && orders) setOrdersMap(orders); });
+        return () => { active = false; };
+    }, [loadOrders]);
 
     // Fetch puro (nessun setState): l'applicazione del risultato è separata
     const loadStations = useCallback(async (): Promise<Station[] | null> => {
@@ -473,10 +452,11 @@ export default function Display() {
             const data = await withMinimumDelay(apiFetch<Station[]>("/api/stations"), 200);
             return Array.isArray(data) ? data : null;
         } catch (err) {
-            if (!handleApiError(err, router)) console.error("Failed to fetch stations:", err);
+            if (isDisplayApiKeyError(err)) onApiKeyError();
+            else if (!handleApiError(err, router)) console.error("Failed to fetch stations:", err);
             return null;
         }
-    }, [router]);
+    }, [router, onApiKeyError]);
 
     const applyStations = useCallback(async (data: Station[]) => {
         setAllStations(data);
@@ -611,22 +591,6 @@ export default function Display() {
 
         return () => close();
     }, [fetchOrders]);
-
-    // ------------------------------------------------------------------
-    // SSE — announcement
-    // ------------------------------------------------------------------
-    useEffect(() => {
-        // Il valore iniziale arriva da /api/display-config; qui solo gli aggiornamenti live
-        const close = subscribeSSE("/api/announcement/events", {
-            onMessage: (data) => {
-                const { announcement: text } = (data ?? {}) as { announcement?: string };
-                if (typeof text !== "string") return;
-                setAnnouncement(text);
-            },
-            onError: err => console.error("SSE announcement:", err),
-        });
-        return () => close();
-    }, []);
 
     // ------------------------------------------------------------------
     // Full-screen overlay
@@ -790,4 +754,57 @@ export default function Display() {
             )}
         </div>
     );
+}
+
+/** Risposta di `/api/display-access`. */
+type DisplayAccessInfo = {
+    loggedIn?: boolean;
+    apiKeyConfigured?: boolean;
+    apiKeyProblem?: DisplayApiKeyProblem | null;
+};
+
+/** Avviso da mostrare, oppure `null` se il display può partire. */
+function issueFromAccess(info: DisplayAccessInfo | null): DisplayApiKeyIssue | null {
+    if (!info || info.loggedIn) return null;
+    if (!info.apiKeyConfigured) return { kind: "missing" };
+    if (info.apiKeyProblem) return { kind: "invalid", reason: info.apiKeyProblem };
+    return null;
+}
+
+/** Controlla le credenziali del display; in caso di errore di rete si prova comunque. */
+function checkDisplayAccess(): Promise<DisplayApiKeyIssue | null> {
+    return fetch("/api/display-access", { cache: "no-store" })
+        .then(res => res.ok ? res.json() as Promise<DisplayAccessInfo> : null)
+        .then(issueFromAccess)
+        .catch(() => null);
+}
+
+/**
+ * Pagina display: prima controlla le credenziali. Senza login, se la API key
+ * DISPLAY manca o non è valida mostra un avviso (italiano e inglese) invece di
+ * rimandare al login.
+ */
+export default function Display() {
+    const [access, setAccess] = useState<
+        { status: "checking" } | { status: "ok" } | { status: "blocked"; issue: DisplayApiKeyIssue }
+    >({ status: "checking" });
+
+    const applyIssue = useCallback((issue: DisplayApiKeyIssue | null) => {
+        setAccess(issue ? { status: "blocked", issue } : { status: "ok" });
+    }, []);
+
+    useEffect(() => {
+        let active = true;
+        checkDisplayAccess().then(issue => { if (active) applyIssue(issue); });
+        return () => { active = false; };
+    }, [applyIssue]);
+
+    // Una rotta ha segnalato la chiave (mancante o non valida): ricontrolla per sapere il motivo
+    const onApiKeyError = useCallback(() => {
+        void checkDisplayAccess().then(issue => applyIssue(issue ?? { kind: "invalid", reason: null }));
+    }, [applyIssue]);
+
+    if (access.status === "checking") return null;
+    if (access.status === "blocked") return <DisplayApiKeyAlert issue={access.issue} />;
+    return <DisplayScreen onApiKeyError={onApiKeyError} />;
 }

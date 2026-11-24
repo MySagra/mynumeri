@@ -15,10 +15,10 @@ import { toast } from "sonner";
 import { ButtonGroup } from "../ui/button-group";
 import { useRouter } from "next/navigation";
 import { useState, useEffect } from "react";
+import { DISPLAY_ALERT_MAX_LENGTH, patchDisplay, type Display } from "@/lib/displays";
 import { UserMenu } from "@/components/manager/UserMenu";
 import { PickedUpOrdersSheet } from "@/components/manager/picked-up-orders-sheet";
 import { useTranslation } from "react-i18next";
-import { subscribeSSE } from "@/lib/sse";
 import { HeaderClock } from "@/components/header-clock";
 
 /** Stile dei "chip" informativi dell'header: stessa altezza e raggio dei pulsanti. */
@@ -28,8 +28,8 @@ const headerChipClass =
 interface HeaderProps {
     pickedUpOrders?: Order[];
     onPickupPrev?: (order: Order) => void;
-    /** Monitor scelto su questo dispositivo. */
-    display?: { id: string; name: string } | null;
+    /** Monitor scelto su questo dispositivo: il suo avviso si modifica dal drawer. */
+    display?: Display | null;
     onChangeDisplay?: () => void;
 }
 
@@ -44,38 +44,13 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
     const [noticeText, setNoticeText] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [avvisiOpen, setAvvisiOpen] = useState(false);
+    const [savingNotice, setSavingNotice] = useState(false);
 
-    useEffect(() => {
-        fetch("/api/display-config")
-            .then((res) => res.ok ? res.json() : null)
-            .then((cfg) => {
-                if (cfg?.announcement !== undefined) {
-                    setNoticeText(cfg.announcement);
-                } else {
-                    const stored = localStorage.getItem("display-announcement");
-                    if (stored) setNoticeText(stored);
-                }
-            })
-            .catch(() => {
-                const stored = localStorage.getItem("display-announcement");
-                if (stored) setNoticeText(stored);
-            });
-    }, []);
-
-    useEffect(() => {
-        const close = subscribeSSE("/api/announcement/events", {
-            onMessage: (data) => {
-                const { announcement: text } = (data ?? {}) as { announcement?: string };
-                if (typeof text !== "string") return;
-                setAvvisiOpen(open => {
-                    if (!open) setNoticeText(text);
-                    return open;
-                });
-            },
-            onError: err => console.error("SSE announcement:", err),
-        });
-        return () => close();
-    }, []);
+    // All'apertura il testo riparte dall'avviso salvato sul monitor (aggiornato via SSE `display-update`)
+    const setNoticesOpen = (open: boolean) => {
+        if (open) setNoticeText(display?.alert ?? "");
+        setAvvisiOpen(open);
+    };
 
     useEffect(() => {
         const onChange = () => setIsFullscreen(!!document.fullscreenElement);
@@ -92,15 +67,17 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
     };
 
     const saveAnnouncement = async () => {
+        if (!display) return;
+        setSavingNotice(true);
         try {
-            await fetch("/api/display-config", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ announcement: noticeText }),
-            });
+            await patchDisplay(display.id, { alert: noticeText.trim() || null });
             toast.success(t("manager.noticeSaved"));
-        } catch {
+            setAvvisiOpen(false);
+        } catch (error) {
+            console.error("Notice save error:", error);
             toast.error(t("manager.noticeSaveError"));
+        } finally {
+            setSavingNotice(false);
         }
     };
 
@@ -169,11 +146,12 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
                             <PickedUpOrdersSheet pickedUpOrders={pickedUpOrders} onPrev={onPickupPrev} />
                         </div>
                     )}
-                    <Drawer open={avvisiOpen} onOpenChange={setAvvisiOpen}>
+                    <Drawer open={avvisiOpen} onOpenChange={setNoticesOpen}>
                         <DrawerTrigger asChild>
                             <Button
                                 variant="outline"
                                 className="hidden cursor-pointer md:flex"
+                                disabled={!display}
                                 title={t("manager.displayNotices")}
                                 aria-label={t("manager.displayNotices")}
                             >
@@ -190,7 +168,7 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
                                         {t("manager.displayNotices")}
                                     </DrawerTitle>
                                     <DrawerDescription className="flex items-center gap-2 text-left">
-                                        {t("manager.displayNoticesDesc")}
+                                        {t("manager.displayNoticesDesc", { display: display?.name ?? "" })}
                                     </DrawerDescription>
                                 </DrawerHeader>
                                 <div className="mx-4">
@@ -199,11 +177,11 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
                                         className="w-full min-h-[200px] px-3 py-2 text-sm border rounded-md resize-none"
                                         placeholder={t("manager.noticesPlaceholder")}
                                         value={noticeText}
-                                        maxLength={500}
+                                        maxLength={DISPLAY_ALERT_MAX_LENGTH}
                                         onChange={(e) => setNoticeText(e.target.value)}
                                     />
-                                    <p className={`text-xs mt-1 text-right ${noticeText.length >= 450 ? "text-destructive" : "text-muted-foreground"}`}>
-                                        {noticeText.length} / 500
+                                    <p className={`text-xs mt-1 text-right ${noticeText.length >= DISPLAY_ALERT_MAX_LENGTH * 0.9 ? "text-destructive" : "text-muted-foreground"}`}>
+                                        {noticeText.length} / {DISPLAY_ALERT_MAX_LENGTH}
                                     </p>
                                 </div>
                                 <DrawerFooter>
@@ -215,9 +193,9 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
                                             <DrawerClose asChild>
                                                 <Button variant="outline">{t("manager.cancel")}</Button>
                                             </DrawerClose>
-                                            <DrawerClose asChild>
-                                                <Button onClick={saveAnnouncement}>{t("manager.saveNotices")}</Button>
-                                            </DrawerClose>
+                                            <Button onClick={saveAnnouncement} disabled={!display || savingNotice}>
+                                                {savingNotice ? t("settings.saving") : t("manager.saveNotices")}
+                                            </Button>
                                         </div>
                                     </div>
                                 </DrawerFooter>
@@ -266,7 +244,7 @@ export function Header({ pickedUpOrders, onPickupPrev, display, onChangeDisplay 
                     </ButtonGroup>
 
                     {user && (
-                        <UserMenu user={user} onLogout={handleLogout} onOpenAvvisi={() => setAvvisiOpen(true)} onChangeDisplay={onChangeDisplay} displayName={display?.name} />
+                        <UserMenu user={user} onLogout={handleLogout} onOpenAvvisi={() => setNoticesOpen(true)} onChangeDisplay={onChangeDisplay} displayName={display?.name} />
                     )}
                 </div>
             </div>

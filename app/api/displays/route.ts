@@ -1,23 +1,18 @@
 import { NextResponse } from "next/server";
-import { getAuthToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { displayApiKeyMissingResponse, fetchBackendAsDisplay, isDisplayAuthErrorResponse } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 /** Proxy verso `GET /v1/displays?include=stations` del backend (monitor configurati centralmente). */
 export async function GET() {
-    const token = await getAuthToken();
-
-    if (!token) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const backendUrl = process.env.API_URL || "http://localhost:3000";
-
     try {
-        const response = await fetch(`${backendUrl}/v1/displays?include=stations`, {
-            headers: { "Cookie": `${AUTH_COOKIE_NAME}=${token}` },
-            cache: "no-store",
-        });
+        // Sessione dell'utente o, senza login, API key DISPLAY (sola lettura)
+        const response = await fetchBackendAsDisplay("/v1/displays?include=stations", { cache: "no-store" });
+        if (!response) {
+            return displayApiKeyMissingResponse();
+        }
+        // Chiave rifiutata dal backend: inoltra il codice al client
+        if (isDisplayAuthErrorResponse(response)) return response;
 
         if (!response.ok) {
             const errorText = await response.text();

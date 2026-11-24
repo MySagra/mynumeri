@@ -35,7 +35,7 @@ export const en = {
       pickedUpOrders: "Picked up orders",
       pickedUpOrdersDesc: "List of orders already picked up by customers",
       displayNotices: "Display Notices",
-      displayNoticesDesc: "Notices will be shown at the bottom of the display page",
+      displayNoticesDesc: "The notice will be shown at the bottom of the «{{display}}» monitor",
       noticesPlaceholder: "E.g. Daily promo, special hours, notices...",
       empty: "Clear",
       cancel: "Cancel",
@@ -70,7 +70,12 @@ export const en = {
       noStations: "No stations",
       viewReady: "Ready",
       viewPreparing: "Preparing",
-      viewHybrid: "Hybrid"
+      viewHybrid: "Hybrid",
+      confirm: "Open display",
+      confirmWithManager: "Open display and manager",
+      openManager: "Also open the manager with this monitor",
+      openManagerDesc: "It opens in a new tab with the monitor already set; if you are not logged in you will be asked to log in.",
+      managerBlocked: "The browser blocked the manager tab: allow pop-ups for this site."
     },
     settings: {
       appearance: "Appearance",
@@ -92,7 +97,8 @@ export const en = {
       settings: "Settings",
       backToManager: "Back to Manager",
       displayZoom: "Display zoom",
-      displayZoomDesc: "Adjust the size of numbers on the public display",
+      displayZoomDesc: "Adjust the size of numbers on the public display, for each monitor",
+      zoomMonitor: "Monitor to configure",
       zoomSaved: "Display zoom saved",
       allOrders: "All orders"
     },

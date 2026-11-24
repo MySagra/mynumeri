@@ -7,6 +7,10 @@
  * - `display`: la scelta vive solo in memoria, quindi a ogni apertura o
  *   aggiornamento della pagina il monitor viene richiesto di nuovo.
  *
+ * Zoom dei numeri (`zoom`, 50-200) e avviso in fondo al display (`alert`) sono
+ * impostazioni del singolo monitor: si modificano con `patchDisplay` e arrivano
+ * a tutti i client tramite lo stesso evento `display-update`.
+ *
  * Nota: il backend emette `display-update` solo su modifica (PUT/PATCH), non
  * su creazione o eliminazione: per quelle la lista si ricarica alla
  * riconnessione SSE e all'apertura del selettore.
@@ -26,9 +30,22 @@ export type Display = {
     view: DisplayView;
     showAlert: boolean;
     autoScroll: boolean;
+    /** Dimensione dei numeri sul display, in percentuale. */
+    zoom: number;
+    /** Avviso mostrato in fondo al display, `null` se nessuno. */
+    alert: string | null;
     stationIds: string[];
     stations?: DisplayStation[];
 };
+
+/** Campi modificabili dal manager con `PATCH /v1/displays/{id}`. */
+export type DisplayPatch = Partial<Pick<Display, "zoom" | "alert">>;
+
+export const DISPLAY_ZOOM_MIN = 50;
+export const DISPLAY_ZOOM_MAX = 200;
+export const DISPLAY_ZOOM_DEFAULT = 100;
+/** Lunghezza massima dell'avviso (colonna VARCHAR(250) del backend). */
+export const DISPLAY_ALERT_MAX_LENGTH = 250;
 
 export type DisplayScope = "manager" | "display";
 
@@ -42,6 +59,14 @@ const VIEW_TO_MODE: Record<DisplayView, DisplayMode> = {
 
 export function displayModeOf(display: Display | null | undefined): DisplayMode {
     return (display && VIEW_TO_MODE[display.view]) || "ready";
+}
+
+/** Zoom del display, con il valore predefinito se assente o fuori intervallo. */
+export function displayZoomOf(display: Display | null | undefined): number {
+    const zoom = display?.zoom;
+    return typeof zoom === "number" && zoom >= DISPLAY_ZOOM_MIN && zoom <= DISPLAY_ZOOM_MAX
+        ? zoom
+        : DISPLAY_ZOOM_DEFAULT;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -119,6 +144,8 @@ export function applyDisplayUpdate(data: unknown): boolean {
         view: data.view,
         showAlert: data.showAlert,
         autoScroll: data.autoScroll,
+        zoom: data.zoom,
+        alert: data.alert ?? null,
         stationIds: data.stationIds,
         stations,
     };
@@ -127,6 +154,23 @@ export function applyDisplayUpdate(data: unknown): boolean {
     // Postazioni nuove di cui non si conosce il nome: ricarica per averle complete
     if (stations.length < data.stationIds.length) void loadDisplays(true);
     return true;
+}
+
+/**
+ * Modifica le impostazioni di un display (`PATCH /v1/displays/{id}`) e applica
+ * subito la risposta alla lista; gli altri client la ricevono via `display-update`.
+ */
+export async function patchDisplay(id: string, patch: DisplayPatch): Promise<Display> {
+    const res = await fetch(`/api/displays/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error(`Patch display -> ${res.status}`);
+    const json: unknown = await res.json();
+    if (!isDisplayPayload(json)) throw new Error("Patch display -> invalid response");
+    applyDisplayUpdate(json);
+    return json;
 }
 
 function subscribeList(fn: () => void) {

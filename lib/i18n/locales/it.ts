@@ -35,7 +35,7 @@ export const it = {
       pickedUpOrders: "Ordini ritirati",
       pickedUpOrdersDesc: "Elenco degli ordini già ritirati dai clienti",
       displayNotices: "Avvisi Display",
-      displayNoticesDesc: "Gli avvisi verranno mostrati infondo alla pagina del display",
+      displayNoticesDesc: "L'avviso verrà mostrato in fondo al monitor «{{display}}»",
       noticesPlaceholder: "Es: Promozione del giorno, orari speciali, avvisi...",
       empty: "Svuota",
       cancel: "Annulla",
@@ -70,7 +70,12 @@ export const it = {
       noStations: "Nessuna postazione",
       viewReady: "Pronti",
       viewPreparing: "In preparazione",
-      viewHybrid: "Ibrida"
+      viewHybrid: "Ibrida",
+      confirm: "Apri display",
+      confirmWithManager: "Apri display e manager",
+      openManager: "Apri anche il manager con questo monitor",
+      openManagerDesc: "Si apre in una nuova scheda con il monitor già impostato; se non hai effettuato l'accesso ti verrà chiesto il login.",
+      managerBlocked: "Il browser ha bloccato l'apertura del manager: consenti i popup per questo sito."
     },
     settings: {
       appearance: "Aspetto",
@@ -92,7 +97,8 @@ export const it = {
       settings: "Impostazioni",
       backToManager: "Torna al Manager",
       displayZoom: "Zoom del display",
-      displayZoomDesc: "Regola la dimensione dei numeri sul display pubblico",
+      displayZoomDesc: "Regola la dimensione dei numeri sul display pubblico, per ogni monitor",
+      zoomMonitor: "Monitor da configurare",
       zoomSaved: "Zoom del display salvato",
       allOrders: "Tutti gli ordini"
     },

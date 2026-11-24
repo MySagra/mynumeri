@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect } from "react";
-import { Check, Monitor, RefreshCw, X } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Check, ExternalLink, Monitor, RefreshCw, X } from "lucide-react";
+import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -17,11 +18,22 @@ interface DisplayPickerProps {
     className?: string;
 }
 
-/** Selezione del monitor da usare su questo dispositivo. */
+/**
+ * Selezione del monitor da usare su questo dispositivo.
+ *
+ * Sul display (`scope="display"`) la scelta va confermata: sotto la lista c'è
+ * l'opzione per aprire anche il manager in una nuova scheda, con lo stesso
+ * monitor già impostato (il login, se manca, viene chiesto dal manager).
+ */
 export function DisplayPicker({ scope, publicDisplay = false, onClose, className }: DisplayPickerProps) {
     const { t } = useTranslation();
     const { displays, error, loading, reload } = useDisplays();
     const selectedId = useSelectedDisplayId(scope);
+    const confirmMode = scope === "display";
+    // Monitor evidenziato in attesa di conferma (solo sul display)
+    const [pendingId, setPendingId] = useState<string | null>(null);
+    const [openManager, setOpenManager] = useState(false);
+    const openManagerId = useId();
 
     // Create/delete non emettono eventi SSE: ricarica la lista all'apertura
     useEffect(() => { void reload(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -29,6 +41,20 @@ export function DisplayPicker({ scope, publicDisplay = false, onClose, className
     const choose = (id: string) => {
         setSelectedDisplayId(scope, id);
         onClose?.();
+    };
+
+    const highlightedId = confirmMode ? (pendingId ?? selectedId) : selectedId;
+    const canConfirm = !!highlightedId && !!displays?.some(d => d.id === highlightedId);
+
+    const confirm = () => {
+        if (!highlightedId || !canConfirm) return;
+        if (openManager) {
+            // Stessa origine: il manager legge la scelta da localStorage all'apertura
+            setSelectedDisplayId("manager", highlightedId);
+            const tab = window.open("/manager", "_blank");
+            if (!tab) toast.error(t("displays.managerBlocked"));
+        }
+        choose(highlightedId);
     };
 
     const VIEW_LABEL = {
@@ -79,13 +105,13 @@ export function DisplayPicker({ scope, publicDisplay = false, onClose, className
             ) : (
                 <ul className="grid gap-3 sm:grid-cols-2">
                     {displays.map(display => {
-                        const selected = display.id === selectedId;
+                        const selected = display.id === highlightedId;
                         const stationNames = (display.stations ?? []).map(s => s.name);
                         return (
                             <li key={display.id}>
                                 <button
                                     type="button"
-                                    onClick={() => choose(display.id)}
+                                    onClick={() => confirmMode ? setPendingId(display.id) : choose(display.id)}
                                     aria-pressed={selected}
                                     className={cn(
                                         "flex h-full w-full flex-col gap-2 rounded-lg border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500",
@@ -118,6 +144,33 @@ export function DisplayPicker({ scope, publicDisplay = false, onClose, className
                         );
                     })}
                 </ul>
+            )}
+
+            {confirmMode && displays && displays.length > 0 && (
+                <div className={cn("flex flex-col gap-4 border-t pt-4 sm:flex-row sm:items-center sm:justify-between", publicDisplay ? "border-gray-200" : "border-border")}>
+                    <div className="flex items-start gap-3">
+                        <input
+                            id={openManagerId}
+                            type="checkbox"
+                            checked={openManager}
+                            onChange={e => setOpenManager(e.target.checked)}
+                            className={cn("mt-0.5 size-4 shrink-0 cursor-pointer accent-amber-500", publicDisplay && "[color-scheme:light]")}
+                        />
+                        <label htmlFor={openManagerId} className="cursor-pointer space-y-0.5 select-none">
+                            <span className="block text-sm font-medium">{t("displays.openManager")}</span>
+                            <span className={cn("block text-xs", muted)}>{t("displays.openManagerDesc")}</span>
+                        </label>
+                    </div>
+                    <Button
+                        type="button"
+                        onClick={confirm}
+                        disabled={!canConfirm}
+                        className="shrink-0 cursor-pointer bg-amber-500 text-black hover:bg-amber-400"
+                    >
+                        {openManager && <ExternalLink className="size-4" aria-hidden />}
+                        {t(openManager ? "displays.confirmWithManager" : "displays.confirm")}
+                    </Button>
+                </div>
             )}
         </div>
     );
