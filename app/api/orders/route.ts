@@ -1,15 +1,8 @@
 import { NextResponse } from "next/server";
-import { getAuthToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { displayApiKeyMissingResponse, fetchBackendAsDisplay, isDisplayAuthErrorResponse } from "@/lib/auth";
 
 export async function GET(request: Request) {
-    const token = await getAuthToken();
-
-    if (!token) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
     const { searchParams } = new URL(request.url);
-    const backendUrl = process.env.API_URL || "http://localhost:3000";
 
     // Default to passing large limit to fetch all, if not specified
     if (!searchParams.has("limit")) {
@@ -17,12 +10,13 @@ export async function GET(request: Request) {
     }
 
     try {
-        const response = await fetch(`${backendUrl}/v1/orders?${searchParams.toString()}`, {
-            headers: {
-                "Cookie": `${AUTH_COOKIE_NAME}=${token}`,
-            },
-            cache: 'no-store'
-        });
+        // Sessione dell'utente o, senza login, API key DISPLAY (sola lettura)
+        const response = await fetchBackendAsDisplay(`/v1/orders?${searchParams.toString()}`, { cache: 'no-store' });
+        if (!response) {
+            return displayApiKeyMissingResponse();
+        }
+        // Chiave rifiutata dal backend: inoltra il codice al client
+        if (isDisplayAuthErrorResponse(response)) return response;
 
         if (!response.ok) {
             const errorText = await response.text();
