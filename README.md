@@ -31,26 +31,35 @@ Part of the **MySagra** ecosystem, MyNumeri integrates seamlessly with backend s
 - **Customer Display Screen** — public screen showing order numbers by pickup station with automatic pagination
 - **Staff Manager Panel** — advance orders at each pickup station through *In Preparation* → *Ready* → *Picked Up* stages
 - **Real-time Updates** — instant order state changes via Server-Sent Events (SSE)
-- **Announcement Ticker** — scrolling marquee banner at the bottom of the display screen
+- **Centralized Monitors** — monitors (displays) are configured on the MySagra backend (`GET /v1/displays`); each device picks which monitor to show
+- **Display Notices** — per-monitor scrolling banner at the bottom of the display screen, edited from the manager panel (max 250 characters)
 - **Workday-aware Filtering** — orders are automatically scoped to the current day's shift (08:00–07:59)
 
-### 🖥️ Display Modes
-- **`ready`** — shows orders ready for pickup at each station
-- **`preparing`** — shows orders being prepared at each station
-- **`hybrid`** — shows both stages per station (falls back to preparation with more than three stations)
+### 🖥️ Monitors & Display Modes
+Each monitor defines its pickup stations, view mode, number zoom (50–200%) and notice. The view mode comes from the backend:
+- **`READY`** — shows orders ready for pickup at each station
+- **`PREPARING`** — shows orders being prepared at each station
+- **`HYBRID`** — shows both stages per station (falls back to preparation with more than three stations)
 
-Pickup stations are always enabled; orders without a pickup station are not displayed.
+Zoom and notice changes are pushed live to every client through the `display-update` SSE event.
+
+- **Monitor picker** — the manager remembers its chosen monitor (localStorage); the display asks for the monitor every time it is opened or reloaded
+- **Open manager option** — the picker can also open the manager panel for the selected monitor in one step
+
+Orders without a pickup station are not displayed.
 
 ### 🎨 User Experience
 - **Modern UI** — built with shadcn/ui components and Radix UI primitives
 - **Dark/Light Mode** — theme switching with next-themes
+- **Internationalization** — Italian and English UI (i18next)
 - **Auto Pagination** — cycles through pages automatically when orders overflow the grid
 - **Progress Bar** — animated countdown showing time until next page turn
 - **Responsive Layout** — optimized for large TV/monitor displays
 
 ### 🔐 Security & Authentication
-- **Secure Authentication** — NextAuth v4 integration with session management
-- **Protected Routes** — staff pages require authentication; display screen is public
+- **Backend Sessions** — login goes through the MySagra backend; the session is kept in an HTTP-only cookie
+- **Protected Routes** — `/manager` and `/settings` require login (enforced by `proxy.ts`)
+- **Display API Key** — the `/display` page opens without login using a read-only `DISPLAY` API key (`ms_ds_…`) created in the MySagra panel; if the key is missing or rejected, the display shows an explanatory alert instead of the login
 
 ## 🚀 Installation
 
@@ -75,17 +84,16 @@ Pickup stations are always enabled; orders without a pickup station are not disp
 
 3. **Configure environment variables**
 
-   Create a `.env` file in the project root:
+   Create a `.env` file in the project root (see `.env.template`):
    ```env
    # Backend API URL
    API_URL=http://mysagra-backend:4300
 
-   # NextAuth Configuration
-   NEXTAUTH_URL=http://localhost:3033
-   NEXTAUTH_SECRET=your_secure_random_secret_here
+   # DISPLAY API key (ms_ds_) created in the MySagra panel: opens /display without login
+   DISPLAY_API_KEY=ms_ds_your-display-api-key-here
    ```
 
-   > **Note**: `API_URL` is used server-side only and is never exposed to the client. Sagra name, time zone and ticket number display (`tickets.showNumbers`) are read from the backend's centralized settings (`GET /v1/settings`) and updated live through the `settings-update` SSE event.
+   > **Note**: `API_URL` and `DISPLAY_API_KEY` are used server-side only and are never exposed to the client. Sagra name, time zone and ticket number display (`tickets.showNumbers`) are read from the backend's centralized settings (`GET /v1/settings`) and updated live through the `settings-update` SSE event.
 
 4. **Run the development server**
    ```bash
@@ -145,8 +153,8 @@ docker network create mysagra_default
 - **[Zod](https://zod.dev/)** — schema validation
 - **[@hookform/resolvers](https://github.com/react-hook-form/resolvers)** — form validation integration
 
-### Authentication
-- **[NextAuth v4](https://next-auth.js.org/)** — authentication for Next.js
+### Internationalization
+- **[i18next](https://www.i18next.com/)** + **[react-i18next](https://react.i18next.com/)** — Italian/English translations
 
 ### Real-time & API
 - **[@microsoft/fetch-event-source](https://github.com/Azure/fetch-event-source)** — Server-Sent Events support
@@ -157,7 +165,7 @@ docker network create mysagra_default
 - **[tailwind-merge](https://github.com/dcastil/tailwind-merge)** — merge Tailwind classes
 - **[sonner](https://sonner.emilkowal.ski/)** — toast notifications
 - **[vaul](https://vaul.emilkowal.ski/)** — drawer component
-- **[next-themes](https://github.com/pacocoursey/next-themes)** — dark/light mode
+- **[@teispace/next-themes](https://www.npmjs.com/package/@teispace/next-themes)** — dark/light mode
 
 ## 📁 Project Structure
 
@@ -165,20 +173,24 @@ docker network create mysagra_default
 mynumeri/
 ├── app/
 │   ├── (login)/           # Login page
-│   ├── api/               # API routes (proxy to backend, SSE, announcements)
+│   ├── 500/               # Error page
+│   ├── api/               # API routes (proxy to backend: orders, stations, displays, settings, SSE)
 │   ├── display/           # Public customer display screen
 │   ├── manager/           # Staff order management panel
 │   └── settings/          # App settings page
+├── actions/               # Server actions (login/logout)
 ├── components/
-│   ├── display/           # Display screen components
+│   ├── display/           # Display screen components (incl. API key alert)
+│   ├── login/             # Login card and form
 │   ├── manager/           # Manager panel components
 │   ├── settings/          # Settings card components
 │   └── ui/                # Base UI components (shadcn/ui)
 ├── hooks/                 # Custom React hooks
-├── lib/                   # Auth configuration and shared utilities
+├── lib/                   # Auth, monitors, SSE, settings, i18n and shared utilities
 ├── types/                 # TypeScript type definitions
 ├── utils/                 # Shared utility functions
 ├── public/                # Static assets
+├── proxy.ts               # Route protection for /manager and /settings
 ├── Dockerfile             # Docker configuration
 └── docker-compose.yml     # Docker Compose configuration
 ```
@@ -189,8 +201,8 @@ mynumeri/
 |-------|-------------|--------|
 | `/` | Login | Public |
 | `/manager` | Staff order management panel | Authenticated |
-| `/display` | Public customer display screen | Public |
-| `/settings` | Display mode, appearance & event settings | Authenticated |
+| `/display` | Customer display screen (title "MyDisplay") | Login or `DISPLAY_API_KEY` |
+| `/settings` | General info (read-only), monitor zoom & appearance | Authenticated |
 
 ## 📜 Available Scripts
 
@@ -206,8 +218,7 @@ mynumeri/
 | Variable | Description | Example |
 |----------|-------------|---------|
 | `API_URL` | Backend API URL (server-side only) | `http://mysagra-backend:4300` |
-| `NEXTAUTH_SECRET` | Secret key for NextAuth sessions | Random string (`openssl rand -base64 32`) |
-| `NEXTAUTH_URL` | Application URL for auth callbacks | `http://localhost:3033` |
+| `DISPLAY_API_KEY` | Read-only `DISPLAY` API key for the `/display` page (server-side only) | `ms_ds_…` |
 
 ## 🤝 Contributing
 
@@ -256,7 +267,6 @@ See the [LICENSE](LICENSE) file for full details.
 
 - Built with [Next.js](https://nextjs.org/) by Vercel
 - UI components from [shadcn/ui](https://ui.shadcn.com/)
-- Authentication powered by [NextAuth](https://next-auth.js.org/)
 - Icons from [Lucide](https://lucide.dev/)
 - Part of the [MySagra](https://github.com/MySagra) ecosystem
 
