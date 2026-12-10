@@ -27,3 +27,20 @@ export class ApiError extends Error {
         return this.status >= 500;
     }
 }
+
+/**
+ * Codici restituiti dalle route del display senza login:
+ * - `DISPLAY_API_KEY_MISSING`: la variabile `DISPLAY_API_KEY` non è impostata;
+ * - `DISPLAY_API_KEY_INVALID`: la chiave impostata è rifiutata dal backend.
+ */
+export const DISPLAY_API_KEY_MISSING = "DISPLAY_API_KEY_MISSING";
+export const DISPLAY_API_KEY_INVALID = "DISPLAY_API_KEY_INVALID";
+
+/** Perché la chiave impostata non è valida. */
+export type DisplayApiKeyProblem = "not_recognized" | "revoked" | "wrong_type";
+
+/** True se l'errore riguarda la API key DISPLAY (mancante o non valida). */
+export function isDisplayApiKeyError(error: unknown): boolean {
+    return error instanceof ApiError
+        && (error.code === DISPLAY_API_KEY_MISSING || error.code === DISPLAY_API_KEY_INVALID);
+}

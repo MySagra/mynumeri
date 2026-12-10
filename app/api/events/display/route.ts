@@ -1,4 +1,4 @@
-import { getAuthToken, AUTH_COOKIE_NAME } from "@/lib/auth";
+import { displayApiKeyMissingResponse, fetchBackendAsDisplay, isDisplayAuthErrorResponse } from "@/lib/auth";
 import { createSseParser, serializeSseFrame } from "@/lib/sse";
 
 export const dynamic = 'force-dynamic';
@@ -31,23 +31,15 @@ function normalize(data: string, event: string): string {
 }
 
 export async function GET(request: Request) {
-    const token = await getAuthToken();
-
-    if (!token) {
-        return new Response("Unauthorized", { status: 401 });
-    }
-
-    const backendUrl = process.env.API_URL || "http://localhost:3000";
-
     const lastEventId = request.headers.get("Last-Event-ID");
 
-    let response: Response;
+    let response: Response | null;
     try {
-        response = await fetch(`${backendUrl}/events/display`, {
+        // Sessione dell'utente o, senza login, API key DISPLAY (solo canale display)
+        response = await fetchBackendAsDisplay("/events/display", {
             signal: request.signal,
             headers: {
                 "Accept": "text/event-stream",
-                "Cookie": `${AUTH_COOKIE_NAME}=${token}`,
                 ...(lastEventId ? { "Last-Event-ID": lastEventId } : {}),
             }
         });
@@ -66,6 +58,13 @@ export async function GET(request: Request) {
             }
         });
     }
+
+    if (!response) {
+        return displayApiKeyMissingResponse();
+    }
+
+    // Chiave rifiutata dal backend: inoltra il codice al client
+    if (isDisplayAuthErrorResponse(response)) return response;
 
     if (!response.ok || !response.body) {
         return new Response("Error connecting to event stream", { status: response.status });

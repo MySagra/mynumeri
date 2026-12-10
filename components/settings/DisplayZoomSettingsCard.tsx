@@ -1,73 +1,68 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Zap, ZoomIn, ZoomOut } from "lucide-react";
+import { Monitor, Zap, ZoomIn, ZoomOut } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+import {
+    DISPLAY_ZOOM_MAX,
+    DISPLAY_ZOOM_MIN,
+    displayZoomOf,
+    patchDisplay,
+    useDisplays,
+    useSelectedDisplayId,
+} from "@/lib/displays";
 
-export const DISPLAY_ZOOM_KEY = "display-zoom";
+const ZOOM_PRESETS = [50, 100, 200];
 
+/**
+ * Zoom dei numeri sul display pubblico. È un'impostazione del singolo monitor
+ * (backend, `PATCH /v1/displays/{id}`): si sceglie quale monitor configurare,
+ * partendo da quello selezionato nel manager.
+ */
 export function DisplayZoomSettingsCard() {
     const { t } = useTranslation();
-    const [zoom, setZoom] = useState(100);
-    const [savedZoom, setSavedZoom] = useState(100);
-    const [isLoading, setIsLoading] = useState(true);
+    const { displays, error } = useDisplays();
+    const managerDisplayId = useSelectedDisplayId("manager");
+
+    const [pickedId, setPickedId] = useState<string | null>(null);
+    // Valore in modifica, legato al monitor su cui è stato scelto
+    const [draft, setDraft] = useState<{ id: string; zoom: number } | null>(null);
     const [isSaving, setIsSaving] = useState(false);
 
-    useEffect(() => {
-        fetch("/api/display-config")
-            .then((res) => res.ok ? res.json() : null)
-            .then((cfg) => {
-                if (typeof cfg?.displayZoom === "number" && cfg.displayZoom >= 50 && cfg.displayZoom <= 200) {
-                    setZoom(cfg.displayZoom);
-                    setSavedZoom(cfg.displayZoom);
-                    localStorage.setItem(DISPLAY_ZOOM_KEY, String(cfg.displayZoom));
-                } else {
-                    const stored = localStorage.getItem(DISPLAY_ZOOM_KEY);
-                    if (stored) {
-                        const parsed = parseInt(stored, 10);
-                        if (!isNaN(parsed) && parsed >= 50 && parsed <= 200) {
-                            setZoom(parsed);
-                            setSavedZoom(parsed);
-                        }
-                    }
-                }
-            })
-            .catch(() => {
-                const stored = localStorage.getItem(DISPLAY_ZOOM_KEY);
-                if (stored) {
-                    const parsed = parseInt(stored, 10);
-                    if (!isNaN(parsed) && parsed >= 50 && parsed <= 200) {
-                        setZoom(parsed);
-                        setSavedZoom(parsed);
-                    }
-                }
-            })
-            .finally(() => setIsLoading(false));
-    }, []);
+    const target = displays?.find(d => d.id === pickedId)
+        ?? displays?.find(d => d.id === managerDisplayId)
+        ?? displays?.[0]
+        ?? null;
+    const savedZoom = displayZoomOf(target);
+    const zoom = target && draft?.id === target.id ? draft.zoom : savedZoom;
+    const hasChanges = !!target && zoom !== savedZoom;
+    const isLoading = displays === null && !error;
+
+    const setZoom = (value: number) => {
+        if (target) setDraft({ id: target.id, zoom: value });
+    };
 
     const handleSave = async () => {
+        if (!target) return;
         setIsSaving(true);
         try {
-            await fetch("/api/display-config", {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ displayZoom: zoom }),
-            });
-            setSavedZoom(zoom);
-            localStorage.setItem(DISPLAY_ZOOM_KEY, String(zoom));
+            await patchDisplay(target.id, { zoom });
+            setDraft(null);
             toast.success(t("settings.zoomSaved"));
-        } catch {
+        } catch (err) {
+            console.error("Zoom save error:", err);
             toast.error(t("settings.saveError"));
         } finally {
             setIsSaving(false);
         }
     };
 
-    const hasChanges = zoom !== savedZoom;
+    const fill = ((zoom - DISPLAY_ZOOM_MIN) / (DISPLAY_ZOOM_MAX - DISPLAY_ZOOM_MIN)) * 100;
 
     return (
         <Card>
@@ -83,22 +78,46 @@ export function DisplayZoomSettingsCard() {
             <CardContent>
                 {isLoading ? (
                     <Skeleton className="h-20 rounded-lg" />
+                ) : !target ? (
+                    <p className="text-sm text-muted-foreground select-none">
+                        {error ? t("displays.loadError") : t("displays.none")}
+                    </p>
                 ) : (
                     <div className="flex flex-col gap-5">
+                        {displays && displays.length > 1 && (
+                            <div className="flex flex-wrap gap-2" role="radiogroup" aria-label={t("settings.zoomMonitor")}>
+                                {displays.map(d => (
+                                    <Button
+                                        key={d.id}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={d.id === target.id}
+                                        variant={d.id === target.id ? "default" : "outline"}
+                                        size="sm"
+                                        className="cursor-pointer select-none"
+                                        onClick={() => setPickedId(d.id)}
+                                    >
+                                        <Monitor className="h-4 w-4" />
+                                        {d.name}
+                                        <span className="tabular-nums opacity-70">{displayZoomOf(d)}%</span>
+                                    </Button>
+                                ))}
+                            </div>
+                        )}
                         <div className="flex items-center justify-center gap-3 p-4 bg-blue-50 dark:bg-blue-950/30 rounded-xl">
                             <ZoomOut className="h-5 w-5 text-blue-600" />
                             <div className="flex-1">
                                 <input
                                     type="range"
-                                    min="50"
-                                    max="200"
+                                    min={DISPLAY_ZOOM_MIN}
+                                    max={DISPLAY_ZOOM_MAX}
                                     step="10"
                                     value={zoom}
                                     onChange={(e) => setZoom(parseInt(e.target.value, 10))}
-                                    disabled={isLoading}
+                                    aria-label={t("settings.displayZoom")}
                                     className="w-full h-2 bg-blue-200 rounded-lg appearance-none cursor-pointer dark:bg-blue-800"
                                     style={{
-                                        background: `linear-gradient(to right, rgb(96, 165, 250) 0%, rgb(96, 165, 250) ${((zoom - 50) / 150) * 100}%, rgb(229, 231, 235) ${((zoom - 50) / 150) * 100}%, rgb(229, 231, 235) 100%)`
+                                        background: `linear-gradient(to right, rgb(96, 165, 250) 0%, rgb(96, 165, 250) ${fill}%, rgb(229, 231, 235) ${fill}%, rgb(229, 231, 235) 100%)`
                                     }}
                                 />
                             </div>
@@ -108,36 +127,21 @@ export function DisplayZoomSettingsCard() {
                             </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2">
-                            <button
-                                onClick={() => setZoom(50)}
-                                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                                    zoom === 50
-                                        ? "bg-blue-600 text-white"
-                                        : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600"
-                                }`}
-                            >
-                                50%
-                            </button>
-                            <button
-                                onClick={() => setZoom(100)}
-                                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                                    zoom === 100
-                                        ? "bg-blue-600 text-white"
-                                        : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600"
-                                }`}
-                            >
-                                100%
-                            </button>
-                            <button
-                                onClick={() => setZoom(200)}
-                                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors ${
-                                    zoom === 200
-                                        ? "bg-blue-600 text-white"
-                                        : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600"
-                                }`}
-                            >
-                                200%
-                            </button>
+                            {ZOOM_PRESETS.map(preset => (
+                                <button
+                                    key={preset}
+                                    type="button"
+                                    onClick={() => setZoom(preset)}
+                                    className={cn(
+                                        "py-2 px-3 rounded-lg text-xs font-semibold transition-colors",
+                                        zoom === preset
+                                            ? "bg-blue-600 text-white"
+                                            : "bg-gray-200 dark:bg-gray-700 text-gray-900 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600"
+                                    )}
+                                >
+                                    {preset}%
+                                </button>
+                            ))}
                         </div>
                     </div>
                 )}
